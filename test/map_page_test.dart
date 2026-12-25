@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_map_tracker/live/live.dart';
 import 'package:flutter_map_tracker/main.dart';
 import 'package:flutter_map_tracker/tracking/fix.dart';
 import 'package:flutter_map_tracker/tracking/journal.dart';
@@ -10,8 +11,10 @@ import 'package:flutter_map_tracker/tracking/location.dart';
 import 'package:flutter_map_tracker/tracking/tracker.dart';
 import 'package:flutter_map_tracker/ui/map_page.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:hive_ce/src/hive_impl.dart';
 
+import 'fakes.dart';
 import 'walk.dart';
 
 class _BlankTiles extends TileProvider {
@@ -23,6 +26,7 @@ class _BlankTiles extends TileProvider {
 void main() {
   late Tracker tracker;
   late StreamController<Fix> gps;
+  late FakeGps device;
 
   /// Not pumpAndSettle: the clock in the panel never settles.
   Future<void> settle(WidgetTester tester) async {
@@ -31,7 +35,7 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {Uri? relay}) async {
     tester.view
       ..physicalSize = const Size(390, 800)
       ..devicePixelRatio = 1;
@@ -43,7 +47,12 @@ void main() {
       await hive.openBox<Map>(name, bytes: Uint8List(0));
     }
     await hive.openBox<List>('points_0', bytes: Uint8List(0));
-    tracker = Tracker(await Journal.open(hive));
+    GeolocatorPlatform.instance = device = FakeGps();
+    tracker = Tracker(
+      await Journal.open(hive),
+      relay: relay,
+      connect: (_) => DeadChannel(),
+    );
     gps = StreamController(sync: true);
     await tester.pumpWidget(
       TrackerApp(home: MapPage(tracker, tiles: _BlankTiles())),
@@ -118,6 +127,63 @@ void main() {
     await tester.drag(find.byType(FlutterMap), const Offset(0, 150));
     await settle(tester);
     expect(find.text('Back to me'), findsOne);
+    final centre = MapCamera.of(tester.element(find.byType(TileLayer))).center;
+    gps.add(at(10, north: 200));
+    await settle(tester);
+    expect(MapCamera.of(tester.element(find.byType(TileLayer))).center, centre);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('starting a route turns the GPS on', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Start route'));
+    await settle(tester);
+    expect(device.streams.single.hasListener, isTrue);
+    device.streams.single.add(position(13.73, accuracy: 180));
+    await settle(tester);
+    expect(find.textContaining('Only accurate to 180 m'), findsOne);
+    device.streams.single.add(position(13.73));
+    await settle(tester);
+    expect(find.text('Accurate to 7 m'), findsOne);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('sharing turns the GPS on, and a code can be followed', (
+    tester,
+  ) async {
+    await open(tester, relay: Uri.parse('ws://relay.test/'));
+    await tester.tap(find.text('Live'));
+    await settle(tester);
+    await tester.tap(find.text('Share my position'));
+    await settle(tester);
+    expect(device.streams.single.hasListener, isTrue);
+    expect(find.text(tracker.sender!.share.code), findsOne);
+
+    await tester.enterText(find.byType(TextField), 'no code');
+    await tester.tap(find.text('Follow'));
+    await tester.pump();
+    expect(find.text('There is no code in this'), findsOne);
+    final other = ShareKey().code;
+    await tester.enterText(find.byType(TextField), other);
+    await tester.tap(find.text('Follow'));
+    await settle(tester);
+    expect(tracker.follower!.code, other);
+
+    await tester.tap(find.text('Live'));
+    await settle(tester);
+    await tester.tap(find.text('Stop sharing'));
+    await settle(tester);
+    expect(tracker.sender, isNull);
+    tracker.unfollow();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a phone on its side shows all the buttons', (tester) async {
+    await open(tester, relay: Uri.parse('ws://relay.test/'));
+    tester.view.physicalSize = const Size(740, 340);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Demo walk').hitTestable(), findsOne);
     await tester.pumpWidget(const SizedBox());
   });
 }

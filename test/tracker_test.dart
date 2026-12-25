@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_map_tracker/live/live.dart';
 import 'package:flutter_map_tracker/tracking/fix.dart';
 import 'package:flutter_map_tracker/tracking/journal.dart';
 import 'package:flutter_map_tracker/tracking/location.dart';
@@ -9,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:hive_ce/src/hive_impl.dart';
 
+import '../bin/live_relay.dart';
+import 'fakes.dart';
 import 'walk.dart';
 
 void main() {
@@ -144,6 +147,64 @@ void main() {
     [at(50, north: 300), at(60, north: 320)].forEach(again.add);
     expect(tracker.metres, closeTo(40, 0.2));
   });
+
+  test('a route does not start at a place from long ago', () async {
+    tracker.locate(() => gps.stream);
+    gps.add(at(0));
+    gps.addError(LocationProblem.switchedOff);
+
+    // Hours and 20 km later, as the button on the panel does it.
+    final later = StreamController<Fix>(sync: true);
+    tracker.locate(() => later.stream);
+    await tracker.startRoute();
+    expect(tracker.track, isEmpty);
+    later.add(at(9000, north: 20000));
+    later.add(at(9010, north: 20020));
+    expect(tracker.metres, closeTo(20, 0.1));
+  });
+
+  test(
+    'one shares, another follows, and the next time it is a new code',
+    () async {
+      final relay = await LiveRelay.start(InternetAddress.loopbackIPv4, 0);
+      final uri = Uri.parse('ws://127.0.0.1:${relay.port}/');
+      final ann = Tracker(journal, relay: uri),
+          bob = Tracker(journal, relay: uri);
+      addTearDown(() async {
+        ann.dispose();
+        bob.dispose();
+        await relay.close();
+      });
+
+      ann
+        ..locate(() => gps.stream)
+        ..share();
+      final code = ann.sender!.share.code;
+      ann.share(); // a second tap
+      expect(ann.sender!.share.code, code);
+      bob.follow(code);
+      final follower = bob.follower!;
+      gps.add(at(0));
+      await until(follower.position, (fix) => fix?.time == at(0).time);
+      gps.add(at(10, north: 20));
+      await until(follower.position, (fix) => fix?.time == at(10).time);
+
+      ann.stopSharing();
+      await until(follower.ended, (ended) => ended);
+      ann.share();
+      expect(ann.sender!.share.code, isNot(code));
+      ann.stopSharing();
+
+      // Following somebody else hangs up on the first one.
+      final first = ShareKey().code, second = ShareKey().code;
+      bob.follow(first);
+      await until(bob.follower!.online, (online) => online);
+      bob.follow(second);
+      await until(bob.follower!.online, (online) => online);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(relay.shares, 1);
+    },
+  );
 
   test('places survive a restart and report crossings', () async {
     await tracker.addFence('Office', home, 100);

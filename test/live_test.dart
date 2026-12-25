@@ -3,14 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_map_tracker/live/live.dart';
 import 'package:flutter_map_tracker/tracking/fix.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../bin/live_relay.dart';
+import 'fakes.dart';
 import 'walk.dart';
 
 /// These tests use the real relay and real connections, on this computer.
@@ -22,11 +21,13 @@ void main() {
   Future<void> startRelay({
     int port = 0,
     Duration keepFor = const Duration(minutes: 1),
+    int maxShares = 1000,
   }) async {
     relay = await LiveRelay.start(
       InternetAddress.loopbackIPv4,
       port,
       keepFor: keepFor,
+      maxShares: maxShares,
     );
     uri = Uri.parse('ws://127.0.0.1:${relay.port}/');
   }
@@ -132,6 +133,7 @@ void main() {
       for (final wrong in [
         '{"lat":91,"lng":0,"acc":1,"t":1}',
         '{"lat":"1","lng":0,"acc":1,"t":1}',
+        '{"lat":1,"lng":0,"acc":1e999,"t":1}', // infinite, not JSON again
         '{"lat":1,"lng":0,"acc":1,"t":1,"note":"${'x' * 600}"}',
       ]) {
         final socket = await trusted();
@@ -187,12 +189,27 @@ void main() {
     await until(watching.position, (fix) => fix?.time == at(100).time);
   });
 
-  test('a full share still lets its sender in', () async {
+  test('a full share still lets its sender in, but nobody else', () async {
     for (var i = 0; i < LiveRelay.maxFollowers; i++) {
       await raw();
     }
     final from = sender()..send(at(1));
     await until(from.online, (online) => online);
+
+    final oneTooMany = await raw();
+    await oneTooMany.drain<void>();
+    expect(oneTooMany.closeCode, 4008);
+    expect(from.online.value, isTrue);
+  });
+
+  test('a full relay refuses new shares and keeps the old ones', () async {
+    await relay.close();
+    await startRelay(maxShares: 1);
+    final watching = follower();
+    await until(watching.online, (online) => online);
+    await expectLater(raw(ShareKey().code), throwsA(isA<WebSocketException>()));
+    sender().send(at(1));
+    await until(watching.position, (fix) => fix != null);
   });
 
   test('the position of a sender who vanished is forgotten in time', () async {
@@ -204,6 +221,35 @@ void main() {
     from.close(); // without saying that this was all
     await until(watching.ended, (ended) => ended);
     expect(relay.shares, 0);
+  });
+
+  test('somebody who stands still keeps sharing', () async {
+    // A browser reports no position as long as nothing changes.
+    await relay.close();
+    await startRelay(keepFor: const Duration(milliseconds: 200));
+    final watching = follower();
+    final from = sender()..send(at(1));
+    await until(watching.position, (fix) => fix != null);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(watching.ended.value, isFalse);
+    from.send(at(2, north: 20));
+    await until(watching.position, (fix) => fix!.time == at(2).time);
+  });
+
+  test('a sender who comes back in time goes on', () async {
+    await relay.close();
+    await startRelay(keepFor: const Duration(milliseconds: 400));
+    final watching = follower();
+    final first = sender()..send(at(1));
+    await until(watching.position, (fix) => fix != null);
+    first.close();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final second = sender();
+    await until(second.online, (online) => online);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(watching.ended.value, isFalse);
+    second.send(at(3));
+    await until(watching.position, (fix) => fix!.time == at(3).time);
   });
 
   test('no other path answers', () async {
@@ -225,7 +271,7 @@ void main() {
         share.code,
         connect: (_) {
           starts.add(async.elapsed.inSeconds);
-          return _DeadChannel();
+          return DeadChannel();
         },
       );
       async.elapse(const Duration(minutes: 10));
@@ -272,60 +318,4 @@ void main() {
       expect(Fix.fromJson(wrong), isNull, reason: '$wrong');
     }
   });
-}
-
-Future<void> until<T>(
-  ValueListenable<T> value,
-  bool Function(T) reached,
-) async {
-  final done = Completer<void>();
-  void check() {
-    if (!done.isCompleted && reached(value.value)) done.complete();
-  }
-
-  value.addListener(check);
-  check();
-  try {
-    await done.future.timeout(const Duration(seconds: 10));
-  } finally {
-    value.removeListener(check);
-  }
-}
-
-/// Connected, as far as this side knows, but nothing ever arrives.
-class _DeadChannel
-    with StreamChannelMixin<dynamic>
-    implements WebSocketChannel {
-  final _in = StreamController<dynamic>();
-  final _out = StreamController<dynamic>();
-
-  @override
-  Future<void> get ready => Future.value();
-  @override
-  Stream<dynamic> get stream => _in.stream;
-  @override
-  late final WebSocketSink sink = _Sink(_out.sink);
-  @override
-  int? get closeCode => null;
-  @override
-  String? get closeReason => null;
-  @override
-  String? get protocol => null;
-}
-
-class _Sink implements WebSocketSink {
-  _Sink(this._sink);
-
-  final StreamSink<dynamic> _sink;
-
-  @override
-  void add(dynamic data) => _sink.add(data);
-  @override
-  void addError(Object error, [StackTrace? stackTrace]) {}
-  @override
-  Future<void> addStream(Stream<dynamic> stream) => _sink.addStream(stream);
-  @override
-  Future<void> close([int? closeCode, String? closeReason]) async {}
-  @override
-  Future<void> get done => _sink.done;
 }

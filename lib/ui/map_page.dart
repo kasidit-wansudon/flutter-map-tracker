@@ -237,8 +237,11 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
-  Widget _buildButtons() => Column(
+  /// In a second column where the screen is low.
+  Widget _buildButtons() => Wrap(
+    direction: Axis.vertical,
     spacing: 8,
+    runSpacing: 8,
     children: [
       if (!_centred && _tracker.position != null)
         MapButton(
@@ -277,6 +280,12 @@ class _MapPageState extends State<MapPage> {
           onPressed: () => setState(() => _oldRoute = null),
         ),
       if (!_tracker.locating)
+        MapButton(
+          icon: Icons.gps_fixed,
+          label: 'Find me',
+          onPressed: () => _tracker.locate(deviceLocation),
+        ),
+      if (_tracker.position == null)
         MapButton(
           icon: Icons.directions_walk,
           label: 'Demo walk',

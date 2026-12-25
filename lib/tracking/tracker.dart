@@ -30,6 +30,9 @@ class Tracker extends ChangeNotifier {
   final DateTime Function() _clock;
 
   Fix? position;
+
+  /// Metres, while the positions are not good enough to be used.
+  double? tooVague;
   Object? problem;
 
   /// A route that was running when the app was killed.
@@ -68,6 +71,9 @@ class Tracker extends ChangeNotifier {
     _positions?.cancel();
     _filter = FixFilter();
     _gap = true;
+    // The old one may be hours old. A route must not start there.
+    position = null;
+    tooVague = null;
     problem = null;
     _positions = source().listen(
       _onFix,
@@ -87,8 +93,15 @@ class Tracker extends ChangeNotifier {
 
   void _onFix(Fix fix) {
     final verdict = _filter.add(fix);
-    if (verdict == Verdict.dropped) return;
+    if (verdict == Verdict.dropped) {
+      if (fix.accuracy > _filter.worstAccuracy) {
+        tooVague = fix.accuracy;
+        notifyListeners();
+      }
+      return;
+    }
     position = fix;
+    tooVague = null;
     if (verdict == Verdict.jumped) _gap = true;
     if (recording && verdict != Verdict.still) _addPoint(fix);
     _fenceWatch.check(fences, fix).forEach(_crossings.add);

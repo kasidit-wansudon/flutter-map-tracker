@@ -1,51 +1,13 @@
-import 'dart:async';
-
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_map_tracker/tracking/location.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
-class _FakeGps extends GeolocatorPlatform with MockPlatformInterfaceMixin {
-  bool enabled = true;
-  var permission = LocationPermission.whileInUse;
-  var answer = LocationPermission.whileInUse;
-  int questions = 0;
-  final streams = <StreamController<Position>>[];
-
-  @override
-  Future<bool> isLocationServiceEnabled() async => enabled;
-  @override
-  Future<LocationPermission> checkPermission() async => permission;
-  @override
-  Future<LocationPermission> requestPermission() async {
-    questions++;
-    return permission = answer;
-  }
-
-  @override
-  Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
-    streams.add(StreamController());
-    return streams.last.stream;
-  }
-}
+import 'fakes.dart';
 
 void main() {
-  late _FakeGps gps;
-  setUp(() => GeolocatorPlatform.instance = gps = _FakeGps());
-
-  Position position(double latitude) => Position(
-    latitude: latitude,
-    longitude: 100,
-    timestamp: DateTime(2026, 12, 25),
-    accuracy: 7,
-    altitude: 0,
-    altitudeAccuracy: 0,
-    heading: 0,
-    headingAccuracy: 0,
-    speed: 0,
-    speedAccuracy: 0,
-  );
+  late FakeGps gps;
+  setUp(() => GeolocatorPlatform.instance = gps = FakeGps());
 
   test('asks once, and says what is wrong', () async {
     gps.enabled = false;

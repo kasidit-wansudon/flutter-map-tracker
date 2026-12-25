@@ -57,6 +57,8 @@ class _PanelState extends State<Panel> {
     final status = switch (tracker) {
       Tracker(problem: final LocationProblem problem) => problem.message,
       Tracker(problem: final problem?) => '$problem',
+      Tracker(locating: true, position: null, :final tooVague?) =>
+        'Only accurate to ${tooVague.round()} m, that is too vague',
       Tracker(locating: true, position: null) => 'Looking for a position',
       Tracker(locating: true) when age!.inSeconds > 15 =>
         'No signal for ${clockTime(age)}',

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../live/live.dart';
+import '../tracking/location.dart';
 import '../tracking/tracker.dart';
 
 class SharingDialog extends StatefulWidget {
@@ -59,7 +60,10 @@ class _SharingDialogState extends State<SharingDialog> {
                 children: [
                   if (invitation == null)
                     FilledButton(
-                      onPressed: tracker.share,
+                      onPressed: () {
+                        if (!tracker.locating) tracker.locate(deviceLocation);
+                        tracker.share();
+                      },
                       child: const Text('Share my position'),
                     )
                   else ...[
@@ -69,8 +73,9 @@ class _SharingDialogState extends State<SharingDialog> {
                     const SizedBox(height: 8),
                     SelectableText(invitation),
                     const SizedBox(height: 8),
-                    Row(
+                    Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         FilledButton(
                           onPressed: () => _copy(invitation),

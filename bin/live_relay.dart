@@ -2,7 +2,7 @@
 /// followers. It keeps the last position of each share in memory and writes
 /// nothing down.
 ///
-///     dart run bin/live_relay.dart 10256
+///     dart run bin/live_relay.dart 8090
 library;
 
 import 'dart:async';
@@ -25,7 +25,7 @@ class _Share {
 }
 
 class LiveRelay {
-  LiveRelay._(this._server, this.keepFor) {
+  LiveRelay._(this._server, this.keepFor, this.maxShares) {
     _server.listen(_accept);
     // Browsers cannot see pings, so there is a message as well: silence means
     // that the connection is dead.
@@ -42,16 +42,19 @@ class LiveRelay {
     InternetAddress address,
     int port, {
     Duration keepFor = const Duration(minutes: 10),
-  }) async => LiveRelay._(await HttpServer.bind(address, port), keepFor);
+    int maxShares = 1000,
+  }) async =>
+      LiveRelay._(await HttpServer.bind(address, port), keepFor, maxShares);
 
   static const _alive = '{"alive":true}';
-  static const maxFollowers = 50, maxShares = 1000, maxMessage = 512;
+  static const maxFollowers = 50, maxMessage = 512;
 
   static final _path = RegExp(r'^/api/v1/live/([0-9a-f]{32})$');
 
   final HttpServer _server;
+  final int maxShares;
 
-  /// How long a share lives after its last position when the sender vanished.
+  /// How long a share lives without its sender. He may be in a tunnel.
   final Duration keepFor;
   final _shares = <String, _Share>{};
   late final Timer _heartbeat;
@@ -67,6 +70,7 @@ class LiveRelay {
         unawaited(socket.close(WebSocketStatus.goingAway));
       }
     }
+    _shares.clear();
     await _server.close(force: true);
   }
 
@@ -82,7 +86,11 @@ class LiveRelay {
     }
     final WebSocket socket;
     try {
-      socket = await WebSocketTransformer.upgrade(request);
+      // Not compressed: a small message could unpack to a huge one.
+      socket = await WebSocketTransformer.upgrade(
+        request,
+        compression: CompressionOptions.compressionOff,
+      );
     } on Object {
       return;
     }
@@ -125,6 +133,7 @@ class LiveRelay {
       // alive for a while.
       share.sender?.close(4001, 'replaced');
       share.sender = socket;
+      share.expiry?.cancel();
       share.followers.remove(socket);
       _send(socket, '{"ok":true}');
       return;
@@ -133,8 +142,6 @@ class LiveRelay {
       _end(code, share);
     } else if (_position(json) case final position?) {
       share.last = position;
-      share.expiry?.cancel();
-      share.expiry = Timer(keepFor, () => _end(code, share));
       for (final follower in share.followers) {
         _send(follower, position);
       }
@@ -145,11 +152,13 @@ class LiveRelay {
 
   void _left(String code, _Share share, WebSocket socket) {
     share.followers.remove(socket);
-    if (share.sender == socket) share.sender = null;
-    if (share.sender == null &&
-        share.last == null &&
-        share.followers.isEmpty &&
-        _shares[code] == share) {
+    if (_shares[code] != share) return; // it has ended
+    if (share.sender == socket) {
+      share.sender = null;
+      share.expiry = Timer(keepFor, () => _end(code, share));
+    }
+    if (share.sender == null && share.last == null && share.followers.isEmpty) {
+      share.expiry?.cancel();
       _shares.remove(code);
     }
   }
@@ -194,7 +203,8 @@ class LiveRelay {
       'acc': final num acc,
       't': final int t,
     }
-        when lat.abs() <= 90 && lng.abs() <= 180 && acc >= 0 =>
+        // `1e999` is valid JSON, but infinity cannot be written again.
+        when lat.abs() <= 90 && lng.abs() <= 180 && acc >= 0 && acc.isFinite =>
       jsonEncode({'lat': lat, 'lng': lng, 'acc': acc, 't': t}),
     _ => null,
   };
