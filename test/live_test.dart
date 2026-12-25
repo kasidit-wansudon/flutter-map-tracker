@@ -252,6 +252,31 @@ void main() {
     await until(watching.position, (fix) => fix!.time == at(3).time);
   });
 
+  test(
+    'a follower never goes back in time, and stays away after the end',
+    () async {
+      var connections = 0;
+      final watching = LiveFollower(
+        uri,
+        share.code,
+        connect: (uri) {
+          connections++;
+          return WebSocketChannel.connect(uri);
+        },
+      );
+      addTearDown(watching.dispose);
+      final from = sender()..send(at(5));
+      await until(watching.position, (fix) => fix != null);
+      from
+        ..send(at(3, north: 90))
+        ..stop();
+      await until(watching.ended, (ended) => ended);
+      expect(watching.position.value!.time, at(5).time);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(connections, 1);
+    },
+  );
+
   test('no other path answers', () async {
     final client = HttpClient();
     addTearDown(client.close);
