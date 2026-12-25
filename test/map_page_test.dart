@@ -180,7 +180,7 @@ void main() {
 
   testWidgets('a phone on its side shows all the buttons', (tester) async {
     await open(tester, relay: Uri.parse('ws://relay.test/'));
-    tester.view.physicalSize = const Size(740, 340);
+    tester.view.physicalSize = const Size(740, 300);
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('Demo walk').hitTestable(), findsOne);
