@@ -28,8 +28,10 @@ it is a different one.
 There are no accounts behind this. The phone makes up a random key; the code is
 its SHA-256, cut to 32 characters. The relay gives positions to everybody who
 knows the code, and takes them only from the one who can show the key. It keeps
-the last position in memory, forgets it when sharing ends or ten minutes after the
-last sign of life, and writes nothing to disk.
+the last position in memory and writes nothing to disk. It forgets the position when
+sharing ends, or ten minutes after it has lost the sender. If you stop without a
+connection the relay does not hear of it, and followers see your last position for
+those ten minutes.
 
 The protocol is one WebSocket at `/api/v1/live/<code>`:
 
@@ -52,7 +54,7 @@ beside the last one. Added up, that is a long walk. `FixFilter` in
 
 | Position | Verdict |
 |---|---|
-| accuracy worse than 50 m, or older than the last one | dropped |
+| accuracy worse than 50 m (usual for a computer that only knows its Wi-Fi), or older than the last one | dropped |
 | further away than 250 km/h would allow | dropped, unless three in a row agree; then the earlier one was wrong and the route goes on from here |
 | nearer than its own accuracy, at least 5 m | shown on the map, not counted |
 | after more than 2 minutes without a signal | starts a new line; the gap is neither drawn nor counted |
@@ -73,7 +75,7 @@ flutter test
 
 The live tests run the real relay with real connections on your computer: intruders
 without the key, a relay that restarts, phones that vanish in the middle of a
-message, fifty followers. The GPS is a fake, also for refused permissions and lost
+message, more than fifty followers. The GPS is a fake, also for refused permissions and lost
 signals, and the map tests have no tiles.
 
 ## Limits
@@ -87,6 +89,7 @@ signals, and the map tests have no tiles.
 - The map needs a network. The tiles come from openstreetmap.org, which is fine for
   trying it out; for an app with users, choose a provider in `map_page.dart` that
   allows it ([tile usage policy](https://operations.osmfoundation.org/policies/tiles/)).
-- One relay holds 1000 shares with 50 followers each and does not limit how fast
-  somebody connects.
+- One relay holds 1000 shares with 50 followers each. It does not limit how fast
+  somebody connects, and it sees that a message is too long only after it has
+  received all of it.
 - Routes stay on the device where they were recorded.
